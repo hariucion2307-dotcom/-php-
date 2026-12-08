@@ -1,7 +1,5 @@
-/vendor/
-/.env
-.DS_Store
-Thumbs.db
-*.log
+.env
 .idea/
 .vscode/
+vendor/
+*.log

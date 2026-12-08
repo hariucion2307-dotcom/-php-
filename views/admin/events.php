@@ -1,99 +1,73 @@
-давай я тебе файл прислал 
 <?php
-/**
- * Страница управления мероприятиями.
- *
- * Отображает список мероприятий и предоставляет
- * администратору возможность редактировать и удалять их.
- *
- * @package Eventora
- */
+require_once __DIR__ . '/../../app/bootstrap.php';
+require_admin();
 
-$pageTitle = 'Управление мероприятиями';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verify_csrf_token();
+    $eventId = form_string($_POST, 'delete_id');
+    if (!ctype_digit($eventId) || (int) $eventId < 1) {
+        flash('Некорректный номер мероприятия.', 'error');
+    } else {
+        try {
+            if ($eventModel->delete((int) $eventId)) {
+                flash('Мероприятие удалено.');
+            } else {
+                flash('Мероприятие не найдено.', 'error');
+            }
+        } catch (PDOException $exception) {
+            if ($exception->getCode() === '23503') {
+                flash('Нельзя удалить мероприятие, для которого уже есть история бронирований.', 'error');
+            } else {
+                throw $exception;
+            }
+        }
+    }
+    redirect('/views/admin/events.php');
+}
 
-$events = $events ?? [];
+$events = $eventModel->all();
+$pageTitle = 'Управление мероприятиями — Eventora';
+require __DIR__ . '/../layouts/header.php';
 ?>
 
-<div class="container">
-    <div class="admin-events">
+<section>
+    <span class="eyebrow">Администрирование</span>
+    <div class="section-heading">
+        <div><h1>Мероприятия</h1><p>Просмотр, добавление, редактирование и удаление.</p></div>
+        <a class="button" href="/views/admin/add_event.php">+ Добавить мероприятие</a>
+    </div>
+    <p><a href="/views/admin/index.php">← Панель администратора</a></p>
 
-        <h1>Управление мероприятиями</h1>
-
-        <p>Просмотр и управление мероприятиями платформы Eventora.</p>
-
-        <?php if (!empty($message)): ?><div class="success-message"><?= e($message) ?></div><?php endif; ?>
-        <?php if (!empty($errors)): ?><div class="error-message"><?php foreach ($errors as $error): ?><p><?= e($error) ?></p><?php endforeach; ?></div><?php endif; ?>
-
-        <a href="admin.php?page=event_create">
-            Добавить мероприятие
-        </a>
-
-        <?php if (!empty($events)): ?>
-
+    <?php if ($events !== []): ?>
+        <div class="table-wrap">
             <table>
-                <thead>
-                    <tr>
-                        <th>ID</th>
-                        <th>Название</th>
-                        <th>Дата</th>
-                        <th>Место проведения</th>
-                        <th>Цена</th>
-                        <th>Билеты</th>
-                        <th>Действия</th>
-                    </tr>
-                </thead>
-
+                <thead><tr><th>Название</th><th>Дата</th><th>Категория</th><th>Цена</th><th>Места</th><th>Действия</th></tr></thead>
                 <tbody>
-                    <?php foreach ($events as $event): ?>
-                        <tr>
-                            <td><?= e($event['id']) ?></td>
-
-                            <td><?= e($event['title']) ?></td>
-
-                            <td>
-                                <?= e($event['event_date']) ?>
-                            </td>
-
-                            <td><?= e($event['location']) ?></td>
-
-                            <td><?= e($event['price']) ?></td>
-
-                            <td>
-                                <?= e($event['available_tickets']) ?>
-                            </td>
-
-                            <td>
-                                <a href="admin.php?page=event_edit&id=<?= e($event['id']) ?>">
-                                    Редактировать
-                                </a>
-
-                                <form
-                                    method="POST"
-                                    action="admin.php?page=event_delete"
-                                    onsubmit="return confirm('Вы действительно хотите удалить это мероприятие?');"
-                                >
-                                    <?= csrfField() ?>
-                                    <input
-                                        type="hidden"
-                                        name="id"
-                                        value="<?= e($event['id']) ?>"
-                                    >
-
-                                    <button type="submit">
-                                        Удалить
-                                    </button>
+                <?php foreach ($events as $event): ?>
+                    <tr>
+                        <td><strong><?= e($event['title']) ?></strong><br><span class="muted"><?= e($event['location']) ?></span></td>
+                        <td><?= e(format_event_date((string) $event['event_date'])) ?></td>
+                        <td><?= e($event['category']) ?></td>
+                        <td><?= e(number_format((float) $event['price'], 2)) ?> MDL</td>
+                        <td><?= (int) $event['available_tickets'] ?> / <?= (int) $event['capacity'] ?></td>
+                        <td>
+                            <div class="button-row">
+                                <a class="button button-secondary button-small" href="/views/admin/edit_event.php?id=<?= (int) $event['id'] ?>">Изменить</a>
+                                <form method="post" action="/views/admin/events.php" class="inline-form" onsubmit="return confirm('Удалить это мероприятие?')">
+                                    <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                                    <input type="hidden" name="delete_id" value="<?= (int) $event['id'] ?>">
+                                    <button class="button button-danger button-small" type="submit">Удалить</button>
                                 </form>
-                            </td>
-                        </tr>
-                    <?php endforeach; ?>
+                            </div>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
                 </tbody>
             </table>
+        </div>
+    <?php else: ?>
+        <div class="empty-state"><p>Событий пока нет.</p><a class="button" href="/views/admin/add_event.php">Добавить первое</a></div>
+    <?php endif; ?>
+</section>
 
-        <?php else: ?>
-
-            <p>Мероприятия пока отсутствуют.</p>
-
-        <?php endif; ?>
-
-    </div>
-</div> 
+<?php require __DIR__ . '/../layouts/footer.php'; ?>

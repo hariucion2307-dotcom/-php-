@@ -1,241 +1,72 @@
-
 <?php
-
+declare(strict_types=1);
 /**
- * Модель User.
- *
- * Отвечает за регистрацию, авторизацию,
- * получение и управление пользователями.
+ * Управляет учётными записями приложения и их ролями.
  */
-class User
+final class User
 {
     /**
-     * Подключение к базе данных.
+     * Создаёт модель пользователей для работы с PostgreSQL.
      *
-     * @var PDO
+     * @param PDO $pdo Активное соединение с базой данных.
      */
-    private PDO $pdo;
-
-    /**
-     * Конструктор модели User.
-     *
-     * @param PDO $pdo Подключение к базе данных.
-     */
-    public function __construct(PDO $pdo)
+    public function __construct(private PDO $pdo)
     {
-        $this->pdo = $pdo;
+    }
+    /**
+     * Находит учётную запись по уникальному адресу электронной почты.
+     *
+     * @param string $email Нормализованный адрес электронной почты.
+     * @return array<string,mixed>|null Запись пользователя или null, если она отсутствует.
+     */
+    public function findByEmail(string $email): ?array
+    {
+        $statement = $this->pdo->prepare('SELECT * FROM users WHERE email = :email');
+        $statement->execute(['email' => $email]);
+        $user = $statement->fetch();
+
+        return $user === false ? null : $user;
     }
 
     /**
-     * Получает всех пользователей.
-     *
-     * @return array Список пользователей.
-     */
-    public function getAll(): array
-    {
-        $sql = "SELECT id, name, email, role, created_at
-                FROM users
-                ORDER BY id DESC";
-
-        $stmt = $this->pdo->query($sql);
-
-        return $stmt->fetchAll(PDO::FETCH_ASSOC);
-    }
-
-    /**
-     * Получает пользователя по идентификатору.
+     * Находит учётную запись по идентификатору.
      *
      * @param int $id Идентификатор пользователя.
-     * @return array|false Данные пользователя или false.
+     * @return array<string,mixed>|null Запись пользователя или null, если она отсутствует.
      */
-    public function getById(int $id): array|false
+    public function find(int $id): ?array
     {
-        $sql = "SELECT id, name, email, role, created_at
-                FROM users
-                WHERE id = :id";
-
-        $stmt = $this->pdo->prepare($sql);
-        $stmt->execute(['id' => $id]);
-
-        return $stmt->fetch(PDO::FETCH_ASSOC);
-    }
-
-    /**
-     * Находит пользователя по электронной почте.
-     *
-     * @param string $email Электронная почта.
-     * @return array|false Данные пользователя или false.
-     */
-    public function getByEmail(string $email): array|false
-    {
-        $sql = "SELECT *
-                FROM users
-                WHERE email = :email";
-
-        $stmt = $this->pdo->prepare($sql);
-        $stmt->execute(['email' => $email]);
-
-        return $stmt->fetch(PDO::FETCH_ASSOC);
-    }
-
-    /**
-     * Регистрирует нового пользователя.
-     *
-     * Пароль сохраняется в виде безопасного хеша.
-     *
-     * @param array $data Данные пользователя.
-     * @return int Идентификатор созданного пользователя.
-     */
-    public function create(array $data): int
-    {
-        $role = $data['role'] ?? 'user';
-        $name = trim($data['name'] ?? '');
-        $email = trim($data['email'] ?? '');
-        $password = $data['password'] ?? '';
-
-        if (!in_array($role, ['user', 'organizer', 'admin'], true)) {
-            throw new InvalidArgumentException('Недопустимая роль пользователя.');
-        }
-
-        if (utf8Length($name) < 2 || utf8Length($name) > 100) {
-            throw new InvalidArgumentException('Имя должно содержать от 2 до 100 символов.');
-        }
-
-        if (strlen($email) > 200 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            throw new InvalidArgumentException('Укажите корректный email длиной не более 200 символов.');
-        }
-
-        if (strlen($password) < 8 || strlen($password) > 72) {
-            throw new InvalidArgumentException('Пароль должен содержать от 8 до 72 байт.');
-        }
-
-        $sql = "INSERT INTO users
-                (name, email, password, role)
-                VALUES
-                (:name, :email, :password, :role)
-                RETURNING id";
-
-        $stmt = $this->pdo->prepare($sql);
-
-        $stmt->execute([
-            'name' => $name,
-            'email' => $email,
-            'password' => password_hash($password, PASSWORD_DEFAULT),
-            'role' => $role
-        ]);
-
-        return (int) $stmt->fetchColumn();
-    }
-
-    /**
-     * Проверяет правильность пароля пользователя.
-     *
-     * @param string $email Электронная почта.
-     * @param string $password Введённый пароль.
-     * @return array|false Данные пользователя или false.
-     */
-    public function authenticate(
-        string $email,
-        string $password
-    ): array|false {
-        $user = $this->getByEmail($email);
-
-        if (!$user) {
-            return false;
-        }
-
-        if (!password_verify($password, $user['password'])) {
-            return false;
-        }
-
-        return $user;
-    }
-
-    /**
-     * Изменяет данные пользователя.
-     *
-     * @param int $id Идентификатор пользователя.
-     * @param array $data Новые данные пользователя.
-     * @return bool Результат изменения.
-     */
-    public function update(int $id, array $data): bool
-    {
-        $sql = "UPDATE users
-                SET name = :name,
-                    email = :email,
-                    role = :role
-                WHERE id = :id";
-
-        $stmt = $this->pdo->prepare($sql);
-
-        return $stmt->execute([
-            'name' => $data['name'],
-            'email' => $data['email'],
-            'role' => $data['role'],
-            'id' => $id
-        ]);
-    }
-
-    /**
-     * Обновляет имя и email профиля без изменения роли пользователя.
-     *
-     * @param int $id Идентификатор пользователя.
-     * @param string $name Новое имя.
-     * @param string $email Новый адрес электронной почты.
-     * @return bool Результат обновления.
-     */
-    public function updateProfile(int $id, string $name, string $email): bool
-    {
-        $stmt = $this->pdo->prepare(
-            'UPDATE users SET name = :name, email = :email WHERE id = :id'
+        $statement = $this->pdo->prepare(
+            'SELECT id, name, email, role, created_at FROM users WHERE id = :id'
         );
+        $statement->execute(['id' => $id]);
+        $user = $statement->fetch();
 
-        return $stmt->execute([
+        return $user === false ? null : $user;
+    }
+
+    /**
+     * Создаёт учётную запись пользователя или администратора.
+     *
+     * @param string $name Отображаемое имя.
+     * @param string $email Уникальный адрес электронной почты.
+     * @param string $passwordHash Хеш пароля, созданный функцией password_hash().
+     * @param string $role Роль учётной записи.
+     * @return int Идентификатор новой учётной записи.
+     */
+    public function create(string $name, string $email, string $passwordHash, string $role = 'user'): int
+    {
+        $statement = $this->pdo->prepare(
+            'INSERT INTO users (name, email, password_hash, role)
+             VALUES (:name, :email, :password_hash, :role)
+             RETURNING id'
+        );
+        $statement->execute([
             'name' => $name,
             'email' => $email,
-            'id' => $id
-        ]);
-    }
-
-    /**
-     * Удаляет пользователя.
-     *
-     * @param int $id Идентификатор пользователя.
-     * @return bool Результат удаления.
-     */
-    public function delete(int $id): bool
-    {
-        $sql = "DELETE FROM users WHERE id = :id";
-
-        $stmt = $this->pdo->prepare($sql);
-        $stmt->execute(['id' => $id]);
-
-        return $stmt->rowCount() > 0;
-    }
-
-    /**
-     * Изменяет роль пользователя.
-     *
-     * @param int $id Идентификатор пользователя.
-     * @param string $role Новая роль пользователя.
-     * @return bool Результат изменения.
-     */
-    public function updateRole(int $id, string $role): bool
-    {
-        if (!in_array($role, ['user', 'organizer', 'admin'], true)) {
-            return false;
-        }
-
-        $sql = "UPDATE users
-                SET role = :role
-                WHERE id = :id";
-
-        $stmt = $this->pdo->prepare($sql);
-
-        return $stmt->execute([
+            'password_hash' => $passwordHash,
             'role' => $role,
-            'id' => $id
         ]);
+        return (int) $statement->fetchColumn();
     }
 }
-

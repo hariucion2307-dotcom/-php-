@@ -1,353 +1,172 @@
-
 <?php
-
+declare(strict_types=1);
 /**
- * Модель Event.
- *
- * Отвечает за получение, поиск, создание,
- * редактирование и удаление мероприятий.
- *
- * @package Eventora
+ * Читает и управляет записями о мероприятиях.
  */
-class Event
+final class Event
 {
     /**
-     * Подключение к базе данных.
+     * Создаёт модель мероприятий для работы с PostgreSQL.
      *
-     * @var PDO
+     * @param PDO $pdo Активное соединение с базой данных.
      */
-    private PDO $pdo;
-
-    /**
-     * Конструктор модели Event.
-     *
-     * @param PDO $pdo Подключение к базе данных.
-     */
-    public function __construct(PDO $pdo)
+    public function __construct(private PDO $pdo)
     {
-        $this->pdo = $pdo;
     }
-
     /**
-     * Получает все мероприятия с названиями категорий.
+     * Находит предстоящие мероприятия с учётом текста поиска и категории.
      *
-     * @return array Список мероприятий.
+     * @param string $search Текст для поиска в названии и месте проведения.
+     * @param string $category Точная категория для фильтрации, если задана.
+     * @return list<array<string,mixed>> Найденные мероприятия в порядке даты.
      */
-    public function getAll(?int $limit = null): array
+    public function upcoming(string $search = '', string $category = ''): array
     {
-        $sql = "SELECT events.*, categories.name AS category_name
-                FROM events
-                LEFT JOIN categories
-                ON events.category_id = categories.id
-                ORDER BY events.event_date ASC";
-
-        $stmt = $this->pdo->prepare($sql . ($limit === null ? '' : ' LIMIT :limit'));
-        if ($limit !== null) {
-            $stmt->bindValue(':limit', max(1, $limit), PDO::PARAM_INT);
+        $conditions = ['event_date >= CURRENT_TIMESTAMP'];
+        $parameters = [];
+        if ($search !== '') {
+            $conditions[] = '(title ILIKE :title_search OR location ILIKE :location_search)';
+            $parameters['title_search'] = '%' . $search . '%';
+            $parameters['location_search'] = '%' . $search . '%';
         }
-        $stmt->execute();
-
-        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if ($category !== '') {
+            $conditions[] = 'category = :category';
+            $parameters['category'] = $category;
+        }
+        $sql = 'SELECT * FROM events WHERE ' . implode(' AND ', $conditions)
+            . ' ORDER BY event_date ASC';
+        $statement = $this->pdo->prepare($sql);
+        $statement->execute($parameters);
+        return $statement->fetchAll();
     }
-
     /**
-     * Получает мероприятие по идентификатору.
+     * Находит мероприятие по идентификатору.
      *
      * @param int $id Идентификатор мероприятия.
-     * @return array|false Данные мероприятия или false.
+     * @return array<string,mixed>|null Данные мероприятия или null, если запись отсутствует.
      */
-    public function getById(int $id): array|false
+    public function find(int $id): ?array
     {
-        $sql = "SELECT events.*, categories.name AS category_name
-                FROM events
-                LEFT JOIN categories
-                ON events.category_id = categories.id
-                WHERE events.id = :id";
+        $statement = $this->pdo->prepare('SELECT * FROM events WHERE id = :id');
+        $statement->execute(['id' => $id]);
+        $event = $statement->fetch();
 
-        $stmt = $this->pdo->prepare($sql);
-
-        $stmt->execute([
-            'id' => $id
-        ]);
-
-        return $stmt->fetch(PDO::FETCH_ASSOC);
+        return $event === false ? null : $event;
     }
-
     /**
-     * Ищет мероприятия по названию, описанию, месту и категории.
+     * Возвращает все мероприятия для управления администратором.
      *
-     * @param string $search Поисковый запрос.
-     * @param int|null $categoryId Идентификатор категории для фильтрации.
-     * @return array Список найденных мероприятий.
+     * @return list<array<string,mixed>> Мероприятия в порядке даты.
      */
-    public function search(string $search, ?int $categoryId = null): array
+    public function all(): array
     {
-        $search = trim($search);
-        if (utf8Length($search) > 100) {
-            throw new InvalidArgumentException('Поисковый запрос не должен превышать 100 символов.');
-        }
-
-        $where = [];
-        $params = [];
-
-        if ($search !== '') {
-            $where[] = '(events.title ILIKE :search_title
-                         OR events.location ILIKE :search_location
-                         OR events.description ILIKE :search_description
-                         OR categories.name ILIKE :search_category)';
-            $searchPattern = '%' . $search . '%';
-            $params['search_title'] = $searchPattern;
-            $params['search_location'] = $searchPattern;
-            $params['search_description'] = $searchPattern;
-            $params['search_category'] = $searchPattern;
-        }
-
-        if ($categoryId !== null && $categoryId > 0) {
-            $where[] = 'events.category_id = :category_id';
-            $params['category_id'] = $categoryId;
-        }
-
-        $sql = "SELECT events.*, categories.name AS category_name
-                FROM events
-                LEFT JOIN categories ON events.category_id = categories.id";
-
-        if ($where) {
-            $sql .= ' WHERE ' . implode(' AND ', $where);
-        }
-
-        $sql .= ' ORDER BY events.event_date ASC';
-        $stmt = $this->pdo->prepare($sql);
-        $stmt->execute($params);
-
-        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+        return $this->pdo->query('SELECT * FROM events ORDER BY event_date ASC')->fetchAll();
     }
-
     /**
-     * Проверяет данные мероприятия.
+     * Добавляет мероприятие и назначает его организатора.
      *
-     * @param array $data Исходные данные.
-     * @return array Проверенные данные.
-     * @throws InvalidArgumentException При ошибке проверки.
-     */
-    private function validateData(array $data): array
-    {
-        $title = trim($data['title'] ?? '');
-        $description = trim($data['description'] ?? '');
-        $location = trim($data['location'] ?? '');
-        $eventDate = trim($data['event_date'] ?? '');
-
-        if (utf8Length($title) < 2 || utf8Length($title) > 200) {
-            throw new InvalidArgumentException('Название должно содержать от 2 до 200 символов.');
-        }
-
-        if (utf8Length($description) < 10 || utf8Length($description) > 5000) {
-            throw new InvalidArgumentException('Описание должно содержать от 10 до 5000 символов.');
-        }
-
-        if (utf8Length($location) < 2 || utf8Length($location) > 200) {
-            throw new InvalidArgumentException('Место проведения должно содержать от 2 до 200 символов.');
-        }
-
-        if ($eventDate === '') {
-            throw new InvalidArgumentException(
-                'Укажите дату мероприятия.'
-            );
-        }
-
-        try {
-            $date = new DateTimeImmutable($eventDate);
-
-            if ($date->format('Y-m-d') !== substr($eventDate, 0, 10)) {
-                throw new InvalidArgumentException();
-            }
-        } catch (Exception $e) {
-            throw new InvalidArgumentException(
-                'Укажите корректную дату мероприятия.'
-            );
-        }
-
-        if (
-            !isset($data['price']) ||
-            !is_numeric($data['price']) ||
-            !is_finite((float) $data['price']) ||
-            (float) $data['price'] < 0 ||
-            (float) $data['price'] > 99999999.99
-        ) {
-            throw new InvalidArgumentException(
-                'Цена должна быть неотрицательным числом.'
-            );
-        }
-
-        $tickets = filter_var(
-            $data['available_tickets'] ?? null,
-            FILTER_VALIDATE_INT
-        );
-
-        if ($tickets === false || $tickets < 0) {
-            throw new InvalidArgumentException(
-                'Количество билетов должно быть целым неотрицательным числом.'
-            );
-        }
-
-        $categoryId = $data['category_id'] ?? null;
-
-        $categoryId = filter_var($categoryId, FILTER_VALIDATE_INT);
-        if ($categoryId === false || $categoryId < 1) {
-            throw new InvalidArgumentException('Выберите категорию мероприятия.');
-        }
-
-        $image = trim((string) ($data['image'] ?? ''));
-        if ($image !== '') {
-            $scheme = strtolower((string) parse_url($image, PHP_URL_SCHEME));
-            if (
-                strlen($image) > 255 ||
-                !filter_var($image, FILTER_VALIDATE_URL) ||
-                !in_array($scheme, ['http', 'https'], true)
-            ) {
-                throw new InvalidArgumentException('Укажите корректную ссылку на изображение (HTTP или HTTPS).');
-            }
-        }
-
-        return [
-            'title' => $title,
-            'description' => $description,
-            'event_date' => $eventDate,
-            'location' => $location,
-            'price' => (float) $data['price'],
-            'available_tickets' => $tickets,
-            'image' => $image !== '' ? $image : null,
-            'category_id' => $categoryId
-        ];
-    }
-
-    /**
-     * Создаёт новое мероприятие.
-     *
-     * @param array $data Данные мероприятия.
+     * @param array<string,mixed> $data Проверенные поля мероприятия.
+     * @param int $organizerId Идентификатор администратора, создающего мероприятие.
      * @return int Идентификатор созданного мероприятия.
      */
-    public function create(array $data): int
+    public function create(array $data, int $organizerId): int
     {
-        // Получаем ID организатора до проверки остальных данных.
-        $organizerId = $data['organizer_id'] ?? null;
-
-        if ($organizerId !== null && $organizerId !== '') {
-            $organizerId = filter_var(
-                $organizerId,
-                FILTER_VALIDATE_INT
-            );
-
-            if ($organizerId === false || $organizerId < 1) {
-                throw new InvalidArgumentException(
-                    'Некорректный идентификатор организатора.'
-                );
-            }
-        } else {
-            $organizerId = null;
-        }
-
-        $data = $this->validateData($data);
-
-        $sql = "INSERT INTO events
-                (
-                    title,
-                    description,
-                    event_date,
-                    location,
-                    price,
-                    available_tickets,
-                    image,
-                    category_id,
-                    organizer_id
-                )
-                VALUES
-                (
-                    :title,
-                    :description,
-                    :event_date,
-                    :location,
-                    :price,
-                    :available_tickets,
-                    :image,
-                    :category_id,
-                    :organizer_id
-                )
-                RETURNING id";
-
-        $stmt = $this->pdo->prepare($sql);
-
-        $stmt->execute([
+        $statement = $this->pdo->prepare(
+            'INSERT INTO events
+                (title, description, event_date, location, category, price, capacity, available_tickets, accessible, organizer_id)
+             VALUES
+                (:title, :description, :event_date, :location, :category, :price, :capacity, :capacity, :accessible, :organizer_id)
+             RETURNING id'
+        );
+        $statement->execute([
             'title' => $data['title'],
-            'description' => $data['description'] ?: null,
+            'description' => $data['description'],
             'event_date' => $data['event_date'],
             'location' => $data['location'],
+            'category' => $data['category'],
             'price' => $data['price'],
-            'available_tickets' => $data['available_tickets'],
-            'image' => $data['image'] ?: null,
-            'category_id' => $data['category_id'],
-            'organizer_id' => $organizerId
+            'capacity' => $data['capacity'],
+            'accessible' => $data['accessible'] ? 'true' : 'false',
+            'organizer_id' => $organizerId,
         ]);
 
-        return (int) $stmt->fetchColumn();
+        return (int) $statement->fetchColumn();
     }
-
     /**
-     * Обновляет информацию о мероприятии.
+     * Обновляет мероприятие, сохраняя действительность подтверждённых бронирований.
      *
      * @param int $id Идентификатор мероприятия.
-     * @param array $data Новые данные.
-     * @return bool Результат обновления.
+     * @param array<string,mixed> $data Проверенные поля мероприятия.
+     * @return void
+     * @throws DomainException Если новая вместимость меньше уже забронированного количества билетов.
      */
-    public function update(int $id, array $data): bool
+    public function update(int $id, array $data): void
     {
-        $data = $this->validateData($data);
+        $this->pdo->beginTransaction();
+        try {
+            $eventLock = $this->pdo->prepare('SELECT id FROM events WHERE id = :id FOR UPDATE');
+            $eventLock->execute(['id' => $id]);
+            if ($eventLock->fetchColumn() === false) {
+                throw new DomainException('Мероприятие не найдено.');
+            }
+            $reservedStatement = $this->pdo->prepare(
+                "SELECT COALESCE(SUM(quantity), 0)
+                 FROM bookings
+                 WHERE event_id = :id AND status = 'confirmed'"
+            );
+            $reservedStatement->execute(['id' => $id]);
+            $reserved = (int) $reservedStatement->fetchColumn();
 
-        $sql = "UPDATE events
-                SET title = :title,
-                    description = :description,
-                    event_date = :event_date,
-                    location = :location,
-                    price = :price,
-                    available_tickets = :available_tickets,
-                    image = :image,
-                    category_id = :category_id
-                WHERE id = :id";
-
-        $stmt = $this->pdo->prepare($sql);
-
-        $stmt->execute([
-            'title' => $data['title'],
-            'description' => $data['description'] ?: null,
-            'event_date' => $data['event_date'],
-            'location' => $data['location'],
-            'price' => $data['price'],
-            'available_tickets' => $data['available_tickets'],
-            'image' => $data['image'] ?: null,
-            'category_id' => $data['category_id'],
-            'id' => $id
-        ]);
-
-        return $stmt->rowCount() > 0;
+            if ($data['capacity'] < $reserved) {
+                throw new DomainException('Количество мест нельзя уменьшить ниже числа уже забронированных билетов.');
+            }
+            $statement = $this->pdo->prepare(
+                'UPDATE events
+                 SET title = :title,
+                     description = :description,
+                     event_date = :event_date,
+                     location = :location,
+                     category = :category,
+                     price = :price,
+                     capacity = :capacity,
+                     available_tickets = :available,
+                     accessible = :accessible
+                 WHERE id = :id'
+            );
+            $statement->execute([
+                'id' => $id,
+                'title' => $data['title'],
+                'description' => $data['description'],
+                'event_date' => $data['event_date'],
+                'location' => $data['location'],
+                'category' => $data['category'],
+                'price' => $data['price'],
+                'capacity' => $data['capacity'],
+                'available' => $data['capacity'] - $reserved,
+                'accessible' => $data['accessible'] ? 'true' : 'false',
+            ]);
+            if ($statement->rowCount() === 0 && $this->find($id) === null) {
+                throw new DomainException('Мероприятие не найдено.');
+            }
+            $this->pdo->commit();
+        } catch (Throwable $exception) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $exception;
+        }
     }
-
     /**
-     * Удаляет мероприятие по идентификатору.
+     * Удаляет мероприятие, у которого нет записей о бронировании.
      *
      * @param int $id Идентификатор мероприятия.
-     * @return bool Результат удаления.
+     * @return bool True, если запись была удалена.
      */
     public function delete(int $id): bool
     {
-        $sql = "DELETE FROM events WHERE id = :id";
+        $statement = $this->pdo->prepare('DELETE FROM events WHERE id = :id');
+        $statement->execute(['id' => $id]);
 
-        $stmt = $this->pdo->prepare($sql);
-
-        $stmt->execute([
-            'id' => $id
-        ]);
-
-        return $stmt->rowCount() > 0;
+        return $statement->rowCount() > 0;
     }
 }
-
-

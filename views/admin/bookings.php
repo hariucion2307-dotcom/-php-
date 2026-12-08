@@ -1,141 +1,64 @@
-
 <?php
+require_once __DIR__ . '/../../app/bootstrap.php';
+require_admin();
 
-/**
- * Страница управления бронированиями.
- *
- * Отображает список бронирований пользователей
- * на мероприятия платформы Eventora.
- *
- * @package Eventora
- */
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verify_csrf_token();
+    $bookingId = form_string($_POST, 'cancel_id');
+    if (!ctype_digit($bookingId) || (int) $bookingId < 1) {
+        flash('Некорректный номер бронирования.', 'error');
+    } else {
+        try {
+            $bookingModel->cancel((int) $bookingId);
+            flash('Бронирование отменено, билеты возвращены в продажу.');
+        } catch (DomainException $exception) {
+            flash($exception->getMessage(), 'error');
+        }
+    }
+    redirect('/views/admin/bookings.php');
+}
 
-$pageTitle = 'Управление бронированиями';
-
-/**
- * Получаем список бронирований.
- *
- * @var array $bookings
- */
-$bookings = $bookings ?? [];
-
+$bookings = $bookingModel->all();
+$pageTitle = 'Бронирования — Eventora';
+require __DIR__ . '/../layouts/header.php';
 ?>
 
-<div class="container">
-    <div class="admin-bookings">
+<section>
+    <span class="eyebrow">Администрирование</span>
+    <h1>Бронирования</h1>
+    <p class="muted">Все заказы пользователей. Отмена подтверждённого заказа возвращает билеты в доступный остаток.</p>
+    <p><a href="/views/admin/index.php">← Панель администратора</a></p>
 
-        <div class="page-header">
-            <h1>Управление бронированиями</h1>
-
-            <p>
-                Просмотр и управление бронированиями
-                пользователей платформы Eventora.
-            </p>
+    <?php if ($bookings !== []): ?>
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th>Пользователь</th><th>Мероприятие</th><th>Дата заказа</th><th>Билеты</th><th>Сумма</th><th>Статус</th><th></th></tr></thead>
+                <tbody>
+                <?php foreach ($bookings as $booking): ?>
+                    <tr>
+                        <td><?= e($booking['user_name']) ?><br><span class="muted"><?= e($booking['user_email']) ?></span></td>
+                        <td><?= e($booking['title']) ?><br><span class="muted"><?= e(format_event_date((string) $booking['event_date'])) ?></span></td>
+                        <td><?= e(format_event_date((string) $booking['booking_date'])) ?></td>
+                        <td><?= (int) $booking['quantity'] ?></td>
+                        <td><?= e(number_format((float) $booking['total_price'], 2)) ?> MDL</td>
+                        <td><?= $booking['status'] === 'confirmed' ? 'Подтверждено' : 'Отменено' ?></td>
+                        <td>
+                            <?php if ($booking['status'] === 'confirmed'): ?>
+                                <form method="post" action="/views/admin/bookings.php" class="inline-form">
+                                    <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                                    <input type="hidden" name="cancel_id" value="<?= (int) $booking['id'] ?>">
+                                    <button class="button button-danger button-small" type="submit">Отменить</button>
+                                </form>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
         </div>
+    <?php else: ?>
+        <div class="empty-state"><p>Бронирований пока нет.</p></div>
+    <?php endif; ?>
+</section>
 
-        <?php if (!empty($message)): ?><div class="success-message"><?= e($message) ?></div><?php endif; ?>
-        <?php if (!empty($errors)): ?><div class="error-message"><?php foreach ($errors as $error): ?><p><?= e($error) ?></p><?php endforeach; ?></div><?php endif; ?>
-
-        <div class="admin-card">
-
-            <div class="admin-card-header">
-                <h2>Список бронирований</h2>
-
-                <span class="booking-count">
-                    Всего: <?= count($bookings) ?>
-                </span>
-            </div>
-
-            <?php if (!empty($bookings)): ?>
-
-                <div class="table-responsive">
-
-                    <table class="admin-table">
-
-                        <thead>
-                            <tr>
-                                <th>ID</th>
-                                <th>Пользователь</th>
-                                <th>Мероприятие</th>
-                                <th>Количество билетов</th>
-                                <th>Дата бронирования</th>
-                                <th>Статус</th>
-                                <th>Действия</th>
-                            </tr>
-                        </thead>
-
-                        <tbody>
-
-                            <?php foreach ($bookings as $booking): ?>
-
-                                <tr>
-                                    <td>
-                                        <?= e($booking['id'] ?? '') ?>
-                                    </td>
-
-                                    <td>
-                                        <?= e($booking['user_name'] ?? $booking['user_id'] ?? '') ?>
-                                    </td>
-
-                                    <td>
-                                        <?= e($booking['event_title'] ?? $booking['event_id'] ?? '') ?>
-                                    </td>
-
-                                    <td>
-                                        <?= e($booking['quantity'] ?? '') ?>
-                                    </td>
-
-                                    <td>
-                                        <?= e($booking['booking_date'] ?? '') ?>
-                                    </td>
-                                    <td><?= e($booking['status'] ?? '') ?></td>
-                                    <td>
-                                        <form method="POST" style="display:inline">
-                                            <?= csrfField() ?>
-                                            <input type="hidden" name="action" value="status">
-                                            <input type="hidden" name="id" value="<?= e($booking['id']) ?>">
-                                            <select name="status">
-                                                <?php foreach (['pending','confirmed','cancelled'] as $status): ?>
-                                                    <option value="<?= $status ?>" <?= ($booking['status'] ?? '') === $status ? 'selected' : '' ?>><?= $status ?></option>
-                                                <?php endforeach; ?>
-                                            </select>
-                                            <button type="submit">Сохранить</button>
-                                        </form>
-                                        <form method="POST" style="display:inline" onsubmit="return confirm('Удалить бронирование?')">
-                                            <?= csrfField() ?>
-                                            <input type="hidden" name="action" value="delete">
-                                            <input type="hidden" name="id" value="<?= e($booking['id']) ?>">
-                                            <button type="submit" class="btn-danger">Удалить</button>
-                                        </form>
-                                    </td>
-                                </tr>
-
-                            <?php endforeach; ?>
-
-                        </tbody>
-
-                    </table>
-
-                </div>
-
-            <?php else: ?>
-
-                <div class="empty-state">
-
-                    <h3>Бронирований пока нет</h3>
-
-                    <p>
-                        Когда пользователи начнут бронировать
-                        билеты на мероприятия, информация
-                        появится здесь.
-                    </p>
-
-                </div>
-
-            <?php endif; ?>
-
-        </div>
-
-    </div>
-</div>
-
+<?php require __DIR__ . '/../layouts/footer.php'; ?>

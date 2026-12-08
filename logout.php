@@ -1,25 +1,21 @@
-
 <?php
-
-/**
- * Выход пользователя из аккаунта Eventora.
- *
- * Завершает пользовательскую сессию
- * и перенаправляет на главную страницу.
- *
- * @package Eventora
- */
-
-require_once __DIR__ . '/init.php';
-
+require_once __DIR__ . '/app/helpers.php';
+start_app_session();
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Location: index.php');
-    exit;
+    redirect('/index.php');
 }
-
-requireValidCsrfToken();
-$authController = new AuthController(new User($pdo));
-$authController->logout();
-header('Location: index.php');
-exit;
-
+verify_csrf_token();
+$_SESSION = [];
+$cookie = session_get_cookie_params();
+if (ini_get('session.use_cookies')) {
+    setcookie(session_name(), '', [
+        'expires' => time() - 42000,
+        'path' => $cookie['path'],
+        'domain' => $cookie['domain'],
+        'secure' => $cookie['secure'],
+        'httponly' => $cookie['httponly'],
+        'samesite' => $cookie['samesite'] ?? 'Lax',
+    ]);
+}
+session_destroy();
+redirect('/index.php');
