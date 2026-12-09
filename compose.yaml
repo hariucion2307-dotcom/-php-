@@ -1,0 +1,49 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME:-eventora}
+      POSTGRES_USER: ${DB_USER:-eventora}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-eventora_dev_password}
+    ports:
+      - "${DB_FORWARD_PORT:-5433}:5432"
+    volumes:
+      - eventora-postgres:/var/lib/postgresql/data
+      - ./database/database.sql:/docker-entrypoint-initdb.d/001-eventora.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-eventora} -d ${DB_NAME:-eventora}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:v1.27.8
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
+
+  web:
+    build: .
+    ports:
+      - "${APP_PORT:-8000}:80"
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-eventora}
+      DB_USER: ${DB_USER:-eventora}
+      DB_PASSWORD: ${DB_PASSWORD:-eventora_dev_password}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8000}
+      MAIL_FROM: ${MAIL_FROM:-no-reply@example.com}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_ENCRYPTION: ${SMTP_ENCRYPTION:-none}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    depends_on:
+      db:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+volumes:
+  eventora-postgres:

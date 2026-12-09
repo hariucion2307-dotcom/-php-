@@ -1,0 +1,29 @@
+{
+    "name": "eventora/coursework",
+    "description": "Серверное веб-приложение для поиска мероприятий и бронирования билетов",
+    "type": "project",
+    "license": "proprietary",
+    "require": {
+        "php": "^8.3",
+        "ext-pdo": "*",
+        "ext-pdo_pgsql": "*",
+        "symfony/mailer": "^7.4"
+    },
+    "autoload": {
+        "classmap": [
+            "app/models/",
+            "app/services/"
+        ]
+    },
+    "scripts": {
+        "test": "@php tests/helpers_test.php",
+        "test:integration": "@php tests/integration_test.php"
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true,
+        "platform": {
+            "php": "8.3.0"
+        }
+    }
+}
